@@ -1,6 +1,6 @@
 # REMEM
 
-**[Try it live](https://130-210-35-179.sslip.io/#/login)** with username `tester` and password `test@123`. The research pilot has finished.
+**[Try it live](https://130-210-35-179.sslip.io/#/login)** with username `tester` and password `test@123`. The research pilot has finished, and making questions from your own pasted notes is switched off, so use the ready-made topics.
 
 REMEM is a personalised revision scheduler. A student reads a short ready-made topic once (or pastes their own notes), the app turns it into multiple-choice questions, and then it tells the student **what to revise today and when to revise it next**. The student app is called Remem; REMEM is also the name of the scheduling method inside it.
 
