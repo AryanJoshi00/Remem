@@ -46,6 +46,8 @@ CONSENT_VERSION = "v2"
 # The pilot is over: real students (role "student") see only a thank-you page, get no questions and no reminders.
 # Demo, guide, tester and owner accounts are unaffected. Set REMEM_PILOT_OVER=0 to reopen everything (e.g. for a re-presentation).
 PILOT_OVER = os.getenv("REMEM_PILOT_OVER", "1") == "1"
+# Accounts whose password is public (the README's live-demo login): nobody may change it, or one visitor could lock out the rest.
+SHARED_ACCOUNTS = {u.strip() for u in os.getenv("REMEM_SHARED_ACCOUNTS", "tester").split(",") if u.strip()}
 THANKS_FILE = Path(os.getenv("REMEM_THANKS_FILE", ROOT / "data" / "pilot" / "thanks.txt"))   # names on the thank-you page, one per line; never committed
 
 # Review reminders (web push). Off until both keys are set; make them once with `python -m backend.push keys`.

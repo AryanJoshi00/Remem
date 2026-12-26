@@ -57,7 +57,7 @@
   function hide() {
     if (gone) return; gone = true;
     var el = document.getElementById("splash");
-    if (!el) { apply(); return; }
+    if (!el) { apply(); root.classList.remove("sp-" + mode, "sp-app", "sp-tab", "sp-dark"); return; }     // a page without the logo (404.html)
     el.classList.add("sp-out");
     apply();                                                // status bar back to the theme's colour
     setTimeout(function () { if (el.parentNode) el.parentNode.removeChild(el); root.classList.remove("sp-" + mode, "sp-app", "sp-tab", "sp-dark"); }, 360);
@@ -67,7 +67,7 @@
   };
   document.addEventListener("DOMContentLoaded", function () {
     var el = document.getElementById("splash");
-    if (el) el.addEventListener("pointerdown", hide);      // a tap skips it
+    if (el) el.addEventListener("pointerdown", hide); else hide();      // a tap skips it
   });
   setTimeout(hide, 2600);                                  // the app never got there: never keep the logo up longer than this
 })();

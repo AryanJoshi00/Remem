@@ -627,3 +627,21 @@ def test_thanks_names_from_file_then_from_profiles(client, tmp_path, monkeypatch
     monkeypatch.setattr(config, "THANKS_FILE", f)
     assert client.get("/api/auth/thanks", headers=h).json()["names"] == [{"name": "Hazel Ma'am", "role": "my guide"}, {"name": "Bhameksh", "role": ""}]
     assert client.get("/api/auth/thanks").status_code == 401                            # signed-in people only
+
+
+def test_shared_account_password_cannot_be_changed(client, monkeypatch):
+    """The live demo's login is public: one visitor must not be able to lock everyone else out."""
+    monkeypatch.setattr(config, "SHARED_ACCOUNTS", {"demo"})
+    h = login(client, "demo", "demo-pass-1")
+    r = client.post("/api/auth/password", json={"old_password": "demo-pass-1", "new_password": "another-pass-1"}, headers=h)
+    assert r.status_code == 403 and "shared account" in r.json()["detail"]
+    login(client, "demo", "demo-pass-1")                                                # still works
+    hs = login(client, "p01", "pw-for-p01!")                                            # other accounts are unaffected
+    assert client.post("/api/auth/password", json={"old_password": "pw-for-p01!", "new_password": "another-pass-1"}, headers=hs).status_code == 200
+
+
+def test_unknown_address_shows_a_page_and_the_api_stays_json(client):
+    r = client.get("/no/such/page")
+    assert r.status_code == 404 and "text/html" in r.headers["content-type"] and "Page not found" in r.text
+    r = client.get("/api/no-such-route")
+    assert r.status_code == 404 and r.json()["detail"] == "Not Found"

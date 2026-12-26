@@ -26,7 +26,7 @@ It is evaluated three ways: a held-out calibration study on the public EdNet dat
 - **Concepts and the memory curve:** each concept shows predicted recall now, mastery, and its forgetting curve against the 85% target.
 - **Reminders:** optional web push, at most one a day between 9 am and 9 pm (India time), only when something is due. The app-icon badge shows how many questions are waiting.
 - **The Remem Test:** at the end of the pilot the owner opens a delayed test of three unseen questions per concept, shuffled, with no feedback until the score. It does not change any schedule.
-- **Pilot finished:** the pilot ended on 13 Dec 2026. Real student accounts now see only a thank-you page: no questions, no new notes, no reminders. Demo, guide, tester and owner accounts work as before. `REMEM_PILOT_OVER=0` in `.env` reopens the full app.
+- **Pilot finished:** the pilot ended on 13 Dec 2026. Real student accounts now see only a thank-you page: no questions, no new notes, no reminders. Demo, guide, tester and owner accounts work as before, but daily reminders are off for everyone (the owner can still send sample messages to their own phone). `REMEM_PILOT_OVER=0` in `.env` reopens the full app.
 - **Three scheduling methods, randomised per concept:** REMEM, SM-2 and a fixed 3-day gap, balanced within each student. Students never see which method a concept uses.
 - **Owner's view:** an admin account sees the pilot on the phone (people, activity, the method comparison, the Remem Test and every reminder message) instead of the student app.
 

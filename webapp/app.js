@@ -121,15 +121,20 @@ function signOut(call = true) {
 // ---------------------------------------------------------------- offline answer queue (replayed once thanks to idempotency keys)
 function queue() { try { return JSON.parse(store.get("remem_queue") || "[]"); } catch (e) { return []; } }
 function saveQueue(q) { store.set("remem_queue", JSON.stringify(q)); }
+let flushing = false;
 async function flushQueue() {
-  const q = queue(); if (!q.length || !S.token) return;
-  const rest = [];
-  for (const item of q) {
-    try { await api("/respond", { method: "POST", body: item }); }
-    catch (e) { if (e instanceof TypeError || /Failed to fetch|NetworkError/i.test(e.message)) rest.push(item); }
-  }
-  saveQueue(rest);
-  if (rest.length < q.length) toast("Synced " + pl(q.length - rest.length, "saved answer"));
+  const q = queue(); if (flushing || !q.length || !S.token) return;
+  flushing = true;
+  const settled = new Set(); let synced = 0;
+  try {
+    for (const item of q) {
+      try { await api("/respond", { method: "POST", body: item }); settled.add(item.idem_key); synced++; }
+      catch (e) { if (e.status >= 400 && e.status < 500 && e.status !== 429) settled.add(item.idem_key); }     // the server refused it (e.g. answered elsewhere); offline or a server hiccup keeps it for the next try
+      if (!S.token) return;                                                  // signed out meanwhile: the queue is already gone
+    }
+    saveQueue(queue().filter(i => !settled.has(i.idem_key)));                // read again: an answer saved while syncing must not be lost
+  } finally { flushing = false; }
+  if (synced) toast("Synced " + pl(synced, "saved answer"));
 }
 window.addEventListener("online", flushQueue);
 
@@ -272,7 +277,7 @@ function installBanner() {
   const e = env();
   if (e.standalone || installBannerHidden()) return null;
   return h("div", { class: "calm install" }, h("b", {}, "Add Remem to your home screen"),
-    h("p", { class: "muted" }, "It opens like an app, and it can remind you when concepts are due."),
+    h("p", { class: "muted" }, "It opens like an app, so your next test is one tap away."),
     h("div", { class: "actions" }, h("a", { class: "btn", href: "#/install" }, "Show how"),
       h("button", { class: "link", type: "button", onclick: () => { store.set("remem_install_hide", String(Date.now())); route(); } }, "Not now")));
 }
@@ -371,15 +376,15 @@ function meter(R, fading, name) {      // the freshness bar: how much you still 
 function aboutDays(d) { return d <= 0.5 ? "today" : "in about " + pl(Math.max(1, Math.round(d)), "day"); }      // Today and the memory curve round the same way
 
 function viewLogin() {
-  const err = h("div", { class: "err", role: "alert" });
+  const err = h("div", { class: "err", role: "alert", id: "login-err" });
   const u = h("input", { autocomplete: "username", autocapitalize: "none", spellcheck: "false", placeholder: "e.g. user01" });
   const p = h("input", { type: "password", autocomplete: "current-password" });
   const showBtn = h("button", { type: "button", "aria-pressed": "false", onclick: () => { const on = p.type === "password"; p.type = on ? "text" : "password"; showBtn.textContent = on ? "Hide" : "Show"; showBtn.setAttribute("aria-pressed", String(on)); } }, "Show");
   const go = h("button", { class: "primary block", type: "submit" }, "Sign in");
   const form = h("form", { class: "stack", onsubmit: async (e) => {
-    e.preventDefault(); err.textContent = ""; u.removeAttribute("aria-invalid"); p.removeAttribute("aria-invalid");
+    e.preventDefault(); err.textContent = ""; [u, p].forEach(x => { x.removeAttribute("aria-invalid"); x.removeAttribute("aria-describedby"); });
     const empty = !u.value.trim() ? [u, "Enter your username."] : !p.value ? [p, "Enter your password."] : null;   // said at once, at the field
-    if (empty) { err.textContent = empty[1]; empty[0].setAttribute("aria-invalid", "true"); empty[0].focus(); return; }
+    if (empty) { err.textContent = empty[1]; empty[0].setAttribute("aria-invalid", "true"); empty[0].setAttribute("aria-describedby", "login-err"); empty[0].focus(); return; }
     go.disabled = true;
     try {
       const r = await api("/auth/login", { method: "POST", body: { username: u.value.trim(), password: p.value } });
@@ -391,13 +396,15 @@ function viewLogin() {
     } catch (ex) { err.textContent = errText(ex); go.disabled = false; if (!isOffline(ex)) { p.focus(); p.select(); } }
   } }, h("div", {}, h("label", { for: "u" }, "Username"), u), h("div", {}, h("label", { for: "p" }, "Password"), h("div", { class: "pw" }, p, showBtn)), err, go);
   u.id = "u"; p.id = "p";
-  mount(h("h1", {}, "Remember what you study"), h("p", { class: "muted" }, "Remem quizzes you just before you'd forget, so what you study actually stays. You get a username and password when you join the study."), form,
+  mount(h("h1", {}, "Remember what you study"), h("p", { class: "muted" }, "Remem quizzes you just before you'd forget, so what you study actually stays. Sign in with the username and password you were given."), form,
     env().standalone ? null : h("p", {}, h("a", { href: "#/install" }, "Add Remem to your home screen")));
 }
 
 async function viewAbout() {
+  const gen = routeGen;                                                    // a late answer must not draw over the screen the person has moved to
   mount(h("h1", {}, "A quick intro"), skeleton(3));
-  let f; try { f = await api("/auth/profile"); } catch (e) { return errScreen("A quick intro", e); }
+  let f; try { f = await api("/auth/profile"); } catch (e) { if (gen === routeGen) errScreen("A quick intro", e); return; }
+  if (gen !== routeGen) return;
   if (f.done) { location.replace("#/consent"); return; }
   const name = h("input", { id: "pn", autocomplete: "name", maxlength: 80 });
   const contact = h("input", { id: "pc", autocomplete: "email", autocapitalize: "none", spellcheck: "false", maxlength: 120, placeholder: "Email or phone number" });
@@ -431,7 +438,8 @@ async function viewAbout() {
 
 async function viewConsent() {
   if (store.get("remem_consented") === "1") { location.replace("#/"); return; }   // already agreed (e.g. came back here with the back button)
-  try { if ((await api("/auth/profile")).consent_ok) { store.set("remem_consented", "1"); location.replace("#/"); return; } } catch (e) { /* show the screen */ }
+  const gen = routeGen;
+  try { const f = await api("/auth/profile"); if (gen !== routeGen) return; if (f.consent_ok) { store.set("remem_consented", "1"); location.replace("#/"); return; } } catch (e) { if (gen !== routeGen) return; /* show the screen */ }
   const ok = h("button", { class: "primary block", onclick: async () => {
     try { await api("/auth/consent", { method: "POST" }); store.set("remem_consented", "1"); location.replace("#/notes"); } catch (e) { toast(errText(e)); }
   } }, "I agree");
@@ -462,6 +470,7 @@ function nameWall(all, mine) {                        // everyone who took part,
     h("div", { class: "lanes" }, lanes));
 }
 async function viewThanks() {                         // real students only, once the pilot is over: a thank-you and nothing else to do
+  const gen = routeGen;
   setBadge(0);
   const nameEl = h("span", {}, store.get("remem_name") || "");
   const wall = h("div", { class: "wall-slot" });
@@ -480,6 +489,7 @@ async function viewThanks() {                         // real students only, onc
   api("/auth/thanks").then(t => { if (t.names && t.names.length) wall.replaceWith(nameWall(t.names, store.get("remem_name"))); }).catch(() => {});
   try {
     const f = await api("/auth/profile");
+    if (gen !== routeGen) return;
     if (!f.pilot_over) { store.set("remem_over", "0"); route(); return; }                    // reopened by the owner: back to the app
     const n = firstName(f.name); if (n && n !== nameEl.textContent) { store.set("remem_name", n); viewThanks(); }
   } catch (e) { /* the page is complete without a name */ }
@@ -489,7 +499,7 @@ function renderHome(d) {
   const t = d.test || { questions: 0, answered: 0, concepts: 0 };
   setBadge(t.questions);
   const nodes = [h("h1", {}, "Today")];
-  if (S.offline) nodes.push(h("p", { class: "muted small offline", role: "status" }, "Offline. Showing what was saved on this phone."));
+  if (S.offline) nodes.push(h("p", { class: "muted small offline", role: "status" }, "Offline. Showing what was saved on this device."));
   const mins = n => "About " + pl(Math.max(1, Math.round(n * 15 / 60)), "minute") + ".";          // about 15 seconds a question
   const first = d.first || [];
   let hero = false;
@@ -565,6 +575,7 @@ function confirmSheet(title, text, yes, no) {     // a small native sheet; resol
   });
 }
 async function viewHome() {
+  const gen = routeGen;
   syncReminders(); clearShownReminders();
   let cached = null; try { cached = JSON.parse(store.get("remem_due") || "null"); } catch (e) { /* ignore */ }
   if (cached && !cached.test) cached = null;                                         // saved by an older version of the app: not drawn
@@ -572,6 +583,7 @@ async function viewHome() {
   let d;
   try { d = await api("/due"); }
   catch (e) {
+    if (gen !== routeGen) return;
     if (!cached) return errScreen("Today", e);
     if (isOffline(e) && (location.hash === "" || location.hash === "#/")) { S.offline = true; renderHome(cached); S.offline = false; }
     return;
@@ -596,12 +608,14 @@ function testHeader(prog, pos, total) {
 function newKey() { return crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random(); }
 
 async function viewTest(note) {           // today's test (all due concepts, mixed) or one topic's first quiz; no concept names until the end
-  const title = note ? "First quiz" : "Today's test", back = h("a", { class: "btn", href: "#/" }, "Back to today");
+  const title = note ? "First quiz" : "Today's test", back = h("a", { class: "btn", href: "#/" }, "Back to today"), gen = routeGen;
   mount(h("h1", {}, title), skeleton(2));
   let q; try { q = await api("/test/next" + (note ? "?note=" + note : "")); } catch (e) {
+    if (gen !== routeGen) return;
     if (e.status === 404 && note) return mount(h("h1", {}, "This quiz isn't here any more"), h("p", { class: "muted" }, "It may have finished already. Today shows everything that is waiting for you."), h("p", {}, h("a", { class: "btn primary block", href: "#/" }, "Back to today")));   // an old link
     return errScreen(title, e, back);
   }
+  if (gen !== routeGen) return;
   if (q.done) return testDone(q, note);
   const prog = progress(q.position - 1, q.total), last = q.position >= q.total;
   const t0 = performance.now();
@@ -615,6 +629,8 @@ async function viewTest(note) {           // today's test (all due concepts, mix
     opts[i].classList.add("picked");
     try {
       const r = await api("/respond", { method: "POST", body });
+      store.del("remem_due");
+      if (gen !== routeGen) return;
       play(r.correct ? "right" : "wrong");
       prog.step(q.position);
       const mine = opts[i];                                                 // only your own pick is marked: the right answers come at the end,
@@ -623,13 +639,12 @@ async function viewTest(note) {           // today's test (all due concepts, mix
       fb.replaceChildren(...shown([h("div", { class: "verdict " + (r.correct ? "ok" : "err") }, r.correct ? "Correct" : "Not quite"),
         r.correct ? null : h("p", { class: "muted small" }, "You'll see the right answer at the end of the test."),
         h("button", { class: "primary block", onclick: () => viewTest(note) }, last ? "See how you did" : "Next question")]));
-      store.del("remem_due");
       opts[i].classList.remove("picked");
       fb.scrollIntoView({ block: "end", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
       const next = fb.querySelector("button.primary"); if (next) next.focus({ preventScroll: true });
     } catch (e) {
       if (e instanceof TypeError) { const qd = queue(); qd.push(body); saveQueue(qd); fb.replaceChildren(h("div", { class: "panel" }, "You're offline. Your answer is saved and will sync when you reconnect."), h("a", { class: "btn block", href: "#/" }, "Back to today")); }
-      else { answered = false; opts[i].classList.remove("picked"); opts.forEach(b => b.disabled = false); toast(errText(e)); if (e.status === 409) viewTest(note); }
+      else { answered = false; opts[i].classList.remove("picked"); opts.forEach(b => b.disabled = false); toast(errText(e)); if (e.status === 409 && gen === routeGen) viewTest(note); }
     }
   } }, h("span", { class: "key", "aria-hidden": "true" }, "ABCD"[i]), h("span", { class: "txt", dir: "auto" }, ko(text))));
   const flag = h("button", { class: "link flag", type: "button", onclick: async () => {
@@ -660,9 +675,10 @@ function testDone(s, note) {               // the score, then each concept by na
 }
 
 async function viewFinal() {               // the Remem Test: three unseen questions per concept, shuffled, no names, no right or wrong until the end
-  const back = h("p", {}, h("a", { class: "btn block", href: "#/" }, "Back to today")), title = "The Remem Test";
+  const back = h("p", {}, h("a", { class: "btn block", href: "#/" }, "Back to today")), title = "The Remem Test", gen = routeGen;
   mount(h("h1", {}, title), skeleton(2));
-  let d; try { d = await api("/due"); } catch (e) { return errScreen(title, e, back); }
+  let d; try { d = await api("/due"); } catch (e) { if (gen === routeGen) errScreen(title, e, back); return; }
+  if (gen !== routeGen) return;
   const fin = d.final || {};
   if (!fin.open) return mount(h("h1", {}, title), h("div", { class: "calm" }, h("b", {}, "The Remem Test isn't open yet"), h("p", { class: "muted" }, "You'll hear when it opens.")), back);
   if (!fin.total) return mount(h("h1", {}, title), h("div", { class: "calm" }, h("b", {}, "Nothing to answer"), h("p", { class: "muted" }, "Study a topic first, then come back for the Remem Test.")), back);
@@ -672,9 +688,11 @@ async function viewFinal() {               // the Remem Test: three unseen quest
   } else ask();
 
   async function ask() {
+    if (gen !== routeGen) return;
     mount(h("h1", {}, title), skeleton(2));
     let q; try { q = await api("/final/next"); }
-    catch (e) { return mount(h("h1", {}, title), h("div", { class: "err", role: "alert" }, errText(e)), h("button", { class: "block", onclick: () => ask() }, "Try again"), back); }
+    catch (e) { if (gen !== routeGen) return; return mount(h("h1", {}, title), h("div", { class: "err", role: "alert" }, errText(e)), h("button", { class: "block", onclick: () => ask() }, "Try again"), back); }
+    if (gen !== routeGen) return;
     if (q.done) {
       play("end"); store.del("remem_due");
       return mount(h("div", { class: "mk-done" }, markSvg("mk-burst", 56)), h("h1", {}, "Remem Test done"), h("div", { class: "score" }, h("b", {}, q.right + " of " + q.total), h("span", {}, " right")),
@@ -737,22 +755,25 @@ function readingBlocks(text) {                                  // plain text ->
   flush(); return out;
 }
 async function viewTopic(tid) {
+  const gen = routeGen;
   mount(h("h1", {}, "Reading"), skeleton(4));
   const toTopics = h("a", { class: "btn", href: "#/notes" }, "Back to topics");
   let t; try { t = await api("/topics/" + tid); }
   catch (e) {
+    if (gen !== routeGen) return;
     if (e.status === 403) return mount(h("div", { class: "bar" }, h("a", { class: "btn link", href: "#/notes", "aria-label": "Back to topics" }, icon("M15 5l-7 7 7 7", "chev"), "Topics")),
       h("h1", {}, "Notes locked"), h("div", { class: "calm" }, h("b", {}, "You've read these notes once"),
         h("p", { class: "muted" }, "They stay locked until you finish the Remem Test, so Remem measures what you remember, not what you just re-read.")),
         h("div", { class: "actions" }, h("a", { class: "btn primary", href: "#/" }, "Go to Today"), toTopics));     // a waiting first quiz is on Today
     return errScreen("Reading", e, toTopics);
   }
+  if (gen !== routeGen) return;
   const msg = h("div", { class: "muted", role: "status" });
   const sentinel = h("div", { class: "end", "aria-hidden": "true" });
   const hint = h("span", { class: "hint", id: "readhint", "aria-live": "polite" }, "Read to the end");
   const go = h("button", { class: "primary", disabled: true, onclick: async () => {
     if (t.done) { location.hash = t.last_read ? "#/" : "#/notes"; return; }
-    if (!(await confirmSheet("Ready for the quiz?", "Your notes will lock until the Remem Test, a short final check near the end of the study.", "Start the quiz", "Keep reading"))) return;
+    if (!(await confirmSheet("Ready for the quiz?", "Your notes will lock until you finish the Remem Test, a short final check.", "Start the quiz", "Keep reading"))) return;
     go.disabled = true;
     const wait = skeleton(3);
     mount(h("h1", {}, "Making your quiz"), msg, wait);
@@ -766,7 +787,7 @@ async function viewTopic(tid) {
     ? h("div", { class: "panel hint-panel" }, h("b", {}, "This is your last read."), h("p", { class: "muted" }, "When you leave this page, these notes lock until you finish the Remem Test."))
     : t.done ? null
     : h("div", { class: "panel hint-panel" }, h("b", {}, "Read to understand, not to memorise."),
-        h("p", { class: "muted" }, "Go at your own pace. Remembering is Remem's job: it will test you at the right times. You can read this once. When you start the quiz, the notes lock until the Remem Test, a short final check near the end of the study."));
+        h("p", { class: "muted" }, "Go at your own pace. Remembering is Remem's job: it will test you at the right times. You can read this once. When you start the quiz, the notes lock until you finish the Remem Test, a short final check."));
   mount(h("div", { class: "bar" }, h("a", { class: "btn link", href: "#/notes", "aria-label": "Back to topics" }, icon("M15 5l-7 7 7 7", "chev"), "Topics")),
     h("h1", {}, title), h("p", { class: "muted" }, t.subject + ", about " + t.minutes + " min read"), note,
     h("article", { class: "reading" }, readingBlocks(t.text)), sentinel, bar);
@@ -810,8 +831,10 @@ async function viewNotes() {
 }
 
 async function viewConcepts() {
+  const gen = routeGen;
   mount(h("h1", {}, "Concepts"), skeleton(4));
-  let d; try { d = await api("/concepts"); } catch (e) { return errScreen("Concepts", e); }
+  let d; try { d = await api("/concepts"); } catch (e) { if (gen === routeGen) errScreen("Concepts", e); return; }
+  if (gen !== routeGen) return;
   const nodes = [h("h1", {}, "Concepts")];
   if (!d.concepts.length) nodes.push(h("div", { class: "calm" }, h("b", {}, "No concepts yet"), h("p", { class: "muted" }, "Pick a topic and they will appear here."), h("a", { class: "btn primary block", href: "#/notes" }, "Pick a topic")));
   else if (d.concepts.some(c => !c.new)) nodes.push(h("p", { class: "muted" }, "The bar is how much you're likely to recall now. Mastery is how well you've answered so far."));
@@ -1031,9 +1054,9 @@ function viewMe() {
   const make = w => { const x = themeSwitch(T.effective() === "dark", toggle, w); switches.push(x); return x; };
   const sw = make(60);                    // 60 x 35: next to the 51 x 31 sound switch, so the two read as one family
   const sub = h("span", { class: "sub" });
-  const matchRow = h("button", { class: "me-act", type: "button", onclick: () => { T.clear(); switches.forEach(x => x.set(T.effective() === "dark")); showState(); } }, "Match my phone");
+  const matchRow = h("button", { class: "me-act", type: "button", onclick: () => { T.clear(); switches.forEach(x => x.set(T.effective() === "dark")); showState(); } }, "Match my device");
   function showState() {                 // say what is in use; once overridden, offer the way back to the phone's own setting
-    sub.textContent = T.saved() ? "Set on this phone" : "Same as your phone";
+    sub.textContent = T.saved() ? "Set on this device" : "Same as your device";
     matchRow.hidden = !T.saved();
   }
   showState();
@@ -1281,8 +1304,10 @@ async function viewAdminTry(uid) {
 // ---------------------------------------------------------------- router
 let routeGen = 0;
 async function signUpGate() {                        // asked once per sign-in (sessions from before this check have no flag yet)
+  const gen = routeGen;
   mount(skeleton(2));
-  let f; try { f = await api("/auth/profile"); } catch (e) { return errScreen("Remem", e); }
+  let f; try { f = await api("/auth/profile"); } catch (e) { if (gen === routeGen) errScreen("Remem", e); return; }
+  if (gen !== routeGen) return;
   if (f.consent_ok) { store.set("remem_consented", "1"); return route(); }
   location.replace(f.done ? "#/consent" : "#/about");
 }

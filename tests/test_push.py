@@ -257,3 +257,19 @@ def test_owner_sends_messages_to_self_and_sees_reminder_words(pushing):
     assert not old["exact"] and old["title"].startswith("Ghajini mat bano") and "[concept]" in old["body"]
     with db.session() as conn:                                                                       # owner messages never reach pilot numbers
         assert conn.execute("SELECT COUNT(*) FROM reminders WHERE kind='owner'").fetchone()[0] == 1
+
+
+def test_reminders_not_offered_once_the_pilot_is_over(pushing, monkeypatch):
+    """The reminder loop stops with the pilot, so demo accounts are no longer offered reminders; the owner still can turn them on."""
+    c = pushing
+    from backend import auth
+    with db.session() as conn:
+        auth.create_user(conn, "boss", "boss-pass-12", "admin")
+    hd, ha = login(c, "demo", "demo-pass-1"), login(c, "boss", "boss-pass-12", consent=False)
+    body = {"endpoint": FCM, "keys": _client_keys()}
+    assert c.get("/api/push/key", headers=hd).json()["enabled"] is True
+    monkeypatch.setattr(config, "PILOT_OVER", True)
+    assert c.get("/api/push/key", headers=hd).json() == {"enabled": False, "public_key": None}
+    assert c.post("/api/push/subscribe", json=body, headers=hd).status_code == 503
+    assert c.get("/api/push/key", headers=ha).json()["enabled"] is True
+    assert c.post("/api/push/subscribe", json=body, headers=ha).status_code == 200

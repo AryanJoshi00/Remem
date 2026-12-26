@@ -237,6 +237,8 @@ def consent(user=Depends(auth.current_user)):
 
 @api.post("/auth/password")
 def change_password(body: PasswordIn, user=Depends(auth.current_user), token: str = Depends(auth._bearer)):
+    if user["username"] in config.SHARED_ACCOUNTS:
+        raise HTTPException(403, "This is a shared account, so its password can't be changed.")
     if not auth.verify_password(body.old_password, user["pw_hash"], user["salt"]):
         raise HTTPException(401, "Wrong current password")
     h, salt = auth.hash_password(body.new_password)
@@ -654,14 +656,21 @@ def flag_question(body: FlagIn, user=Depends(auth.consented_user)):
 
 
 # ----------------------------------------------------------------------------- reminders (web push)
+def reminders_for(user) -> bool:
+    """Can this account turn reminders on? Once the pilot is over the reminder loop no longer runs, so only the owner
+    (who sends sample messages to their own phone) is offered them: never promise a reminder that cannot come."""
+    return push.enabled() and (user["role"] == "admin" or not config.PILOT_OVER)
+
+
 @api.get("/push/key")
 def push_key(user=Depends(auth.consented_or_admin)):
-    return {"enabled": push.enabled(), "public_key": config.VAPID_PUBLIC_KEY if push.enabled() else None}
+    on = reminders_for(user)
+    return {"enabled": on, "public_key": config.VAPID_PUBLIC_KEY if on else None}
 
 
 @api.post("/push/subscribe")
 def push_subscribe(body: PushSubIn, user=Depends(auth.consented_or_admin)):
-    if not push.enabled():
+    if not reminders_for(user):
         raise HTTPException(503, "Reminders aren't switched on for this server yet.")
     if not push.endpoint_ok(body.endpoint):
         raise HTTPException(400, "This browser's push address isn't supported.")
