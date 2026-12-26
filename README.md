@@ -12,9 +12,11 @@ The scheduling idea combines three parts:
 
 It is evaluated three ways: a held-out calibration study on the public EdNet dataset, a simulated-student lab with known true memory (SimLab), and a small randomised live pilot. The full design, decisions and results log are in [docs/REMEM_Master_Specification_FINAL.md](docs/REMEM_Master_Specification_FINAL.md).
 
-![Today screen with the daily test](docs/screenshots/remem-today.jpg)
-
-![Predicted recall and mastery for each concept](docs/screenshots/remem-concepts.jpg)
+<p align="center">
+  <img src="docs/screenshots/phone-today.jpg" width="260" alt="Today screen with the daily test">
+  <img src="docs/screenshots/phone-concepts.jpg" width="260" alt="Predicted recall for each concept">
+  <img src="docs/screenshots/phone-topics.jpg" width="260" alt="Ready-made topics">
+</p>
 
 ## How the app works
 
