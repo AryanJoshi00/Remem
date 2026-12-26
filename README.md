@@ -12,6 +12,10 @@ The scheduling idea combines three parts:
 
 It is evaluated three ways: a held-out calibration study on the public EdNet dataset, a simulated-student lab with known true memory (SimLab), and a small randomised live pilot. The full design, decisions and results log are in [docs/REMEM_Master_Specification_FINAL.md](docs/REMEM_Master_Specification_FINAL.md).
 
+![Today screen with the daily test](docs/screenshots/remem-today.jpg)
+
+![Predicted recall and mastery for each concept](docs/screenshots/remem-concepts.jpg)
+
 ## How the app works
 
 - **Sign-up:** the owner creates each account. On first sign-in the student fills a one-minute intro form and agrees to the consent text.
@@ -124,3 +128,7 @@ These are results on simulated learners and one public dataset; they are not evi
 - Answers, response times and review history are stored to evaluate the scheduler. Reminders store the device's push address and a log of the messages sent.
 - Pasted notes are sent to Google Gemini to generate questions, so students are asked not to paste personal or confidential text.
 - Raw data, the database, backups, `.env` and keys are excluded from version control.
+
+## License
+
+The code is under the [MIT License](LICENSE). Third-party data such as EdNet keeps its own terms.
