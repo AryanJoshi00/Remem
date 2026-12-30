@@ -40,6 +40,9 @@ sudo -u remem /opt/remem/venv/bin/python -m backend.admin_create_user create p01
 ```
 Passwords are printed once; hand them out privately. Up to 15 student accounts (10 for the study plus 5 spares; `REMEM_MAX_STUDENTS` in `.env` changes the cap).
 
+## Demo link
+`https://<host>/#/demo` signs a visitor straight in to Today, with nothing to type. It uses only the account named by `REMEM_DEMO_LINK_USER` (default `visitor`), which is created on first use, must have role `demo`, and is rebuilt from scratch at every visit, so do not point it at an account whose history you want to keep. To switch it off, add `REMEM_DEMO_LINK=0` to `/opt/remem/.env` and restart. A browser that is already signed in to another account is asked first.
+
 ## 5. Operate
 - Logs: `sudo journalctl -u remem -f`
 - Update the app: upload a new `remem.zip`, unzip over `/opt/remem`, `sudo systemctl restart remem` (the database in `data/pilot/` is untouched).

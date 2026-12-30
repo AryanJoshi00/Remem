@@ -104,7 +104,7 @@ function errScreen(title, e, back) {                                        // a
   return mount(h("h1", {}, title), h("div", { class: "err", role: "alert" }, errText(e)),
     h("div", { class: "actions" }, retry, back || null));
 }
-function signOut(call = true) {
+function signOut(call = true, to = "#/login") {
   if (call && S.token) {
     const auth = { Authorization: "Bearer " + S.token, "Content-Type": "application/json" };
     (async () => {                                                           // this phone stops getting this account's reminders, then the session ends
@@ -113,9 +113,9 @@ function signOut(call = true) {
     })();
   }
   setBadge(0); S.token = S.role = S.user = null;
-  ["remem_token", "remem_role", "remem_user", "remem_queue", "remem_due", "remem_consented", "remem_name", "remem_over"].forEach(store.del);
+  ["remem_token", "remem_role", "remem_user", "remem_queue", "remem_due", "remem_consented", "remem_name", "remem_over", "remem_demo"].forEach(store.del);
   if ("caches" in window) caches.delete("remem-api").catch(() => {});
-  location.hash = "#/login"; route();
+  location.hash = to; route();
 }
 
 // ---------------------------------------------------------------- offline answer queue (replayed once thanks to idempotency keys)
@@ -398,6 +398,33 @@ function viewLogin() {
   u.id = "u"; p.id = "p";
   mount(h("h1", {}, "Remember what you study"), h("p", { class: "muted" }, "Remem quizzes you just before you'd forget, so what you study actually stays. Sign in with the username and password you were given."), form,
     env().standalone ? null : h("p", {}, h("a", { href: "#/install" }, "Add Remem to your home screen")));
+}
+
+async function viewDemo() {               // #/demo: into the shared demo account with nothing to type
+  const gen = routeGen;
+  mount(h("h1", {}, "Opening the demo"), skeleton(3, true));
+  try {
+    if (S.token && store.get("remem_demo") !== "1") {          // someone's own sign-in: ask before replacing it
+      const who = await fetch("api/auth/profile", { headers: { Authorization: "Bearer " + S.token } });
+      if (gen !== routeGen) return;
+      if (who.status !== 401) return mount(h("h1", {}, "You're already signed in"),
+        h("p", { class: "muted" }, "This browser is signed in to Remem as " + (S.user || "another account") + ". Opening the demo signs that account out here."),
+        h("div", { class: "stack" }, h("a", { class: "btn primary block", href: "#/" }, "Stay signed in"),
+          h("button", { class: "block", type: "button", onclick: () => signOut(true, "#/demo") }, "Sign out and open the demo")));
+    }
+    const res = await fetch("api/auth/demo", { method: "POST" });       // not api(): an old token must not be sent or acted on
+    const r = await res.json().catch(() => ({}));
+    if (gen !== routeGen) return;
+    if (!res.ok) throw Object.assign(new Error(r.detail || "Error " + res.status), { status: res.status });
+    ["remem_queue", "remem_due", "remem_name", "remem_over"].forEach(store.del);          // left over from the last visit
+    if ("caches" in window) await caches.delete("remem-api").catch(() => {});
+    S.token = r.token; S.role = r.role; S.user = r.username;
+    store.set("remem_token", r.token); store.set("remem_role", r.role); store.set("remem_user", r.username);
+    store.set("remem_consented", "1"); store.set("remem_demo", "1");
+    location.replace("#/");
+  } catch (e) {
+    if (gen === routeGen) errScreen("Demo", e, h("a", { class: "btn", href: "#/login" }, "Sign in"));
+  }
 }
 
 async function viewAbout() {
@@ -1316,6 +1343,7 @@ function route() {
   const hash = location.hash || "#/";
   renderNav();
   if (hash.startsWith("#/install")) return viewInstall();
+  if (hash.split("?")[0] === "#/demo") return viewDemo();
   if (!S.token) return viewLogin();
   const [path, query] = hash.split("?"), [, a, b, c] = path.split("/");
   if (S.role === "admin") {                                              // the owner's account: the pilot view, not the student app

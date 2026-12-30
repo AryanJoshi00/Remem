@@ -65,6 +65,19 @@ def clear_failures(username: str) -> None:
     _failed.pop(username, None)
 
 
+_demo_visits: dict[str, list[float]] = defaultdict(list)          # per address; "" holds everyone together
+
+
+def check_demo_rate_limit(address: str) -> None:
+    now = time.time()
+    for k in [k for k, v in _demo_visits.items() if not v or now - v[-1] >= config.LOGIN_WINDOW_S]:
+        del _demo_visits[k]
+    mine, everyone = ([t for t in _demo_visits[k] if now - t < config.LOGIN_WINDOW_S] for k in (address, ""))
+    if len(mine) >= config.DEMO_LINK_MAX_PER_IP or len(everyone) >= config.DEMO_LINK_MAX_TOTAL:
+        raise HTTPException(429, "The demo has been opened too many times just now. Try again in a few minutes.")
+    _demo_visits[address], _demo_visits[""] = mine + [now], everyone + [now]
+
+
 def create_user(conn, username: str, password: str, role: str = "student") -> int:
     if role == "student":
         n = conn.execute("SELECT COUNT(*) FROM users WHERE role='student'").fetchone()[0]

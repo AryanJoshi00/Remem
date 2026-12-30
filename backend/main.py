@@ -13,10 +13,10 @@ import time
 from contextlib import asynccontextmanager
 
 import numpy as np
-from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Query
+from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Query, Request
 from fastapi.staticfiles import StaticFiles
 
-from backend import admin, auth, config, daily, db, engine, fallback, llm, push, topics
+from backend import admin, auth, config, daily, db, engine, fallback, llm, push, seed_demo, topics
 from backend.schemas import FlagIn, LoginIn, NoteIn, PasswordIn, ProfileIn, PushEndIn, PushSubIn, RespondIn, TopicIn
 from models.stability import retrievability_power
 from scheduler.scheduler import t_review_days
@@ -169,6 +169,23 @@ def login(body: LoginIn):
                 "profile_ok": u["role"] == "admin" or _has_profile(conn, u["user_id"]), "pilot_over": auth.pilot_over_for(u)}
 
 
+@api.post("/auth/demo")
+def demo_login(request: Request):
+    """A session for the one demo-link account, with no password. Its data is rebuilt first, so every visit starts the same."""
+    if not config.DEMO_LINK:
+        raise HTTPException(404, "The demo link is switched off.")
+    auth.check_demo_rate_limit(request.client.host if request.client else "?")    # behind Caddy, uvicorn fills in the visitor's address
+    with db.session() as conn:
+        conn.execute("BEGIN IMMEDIATE")                       # two visitors at once take turns
+        u = seed_demo.fresh_visitor(conn, config.DEMO_LINK_USER, now_ms())
+        if u is None:
+            raise HTTPException(404, "The demo link is switched off.")
+        auth.purge_expired_sessions(conn)
+        token = auth.create_session(conn, u["user_id"])
+        db.audit(conn, "demo_link", u["user_id"], ts=now_ms())
+    return {"token": token, "role": u["role"], "username": u["username"]}
+
+
 @api.post("/auth/logout")
 def logout(token: str = Depends(auth._bearer)):
     with db.session() as conn:
@@ -237,7 +254,7 @@ def consent(user=Depends(auth.current_user)):
 
 @api.post("/auth/password")
 def change_password(body: PasswordIn, user=Depends(auth.current_user), token: str = Depends(auth._bearer)):
-    if user["username"] in config.SHARED_ACCOUNTS:
+    if user["username"] in config.SHARED_ACCOUNTS | {config.DEMO_LINK_USER}:
         raise HTTPException(403, "This is a shared account, so its password can't be changed.")
     if not auth.verify_password(body.old_password, user["pw_hash"], user["salt"]):
         raise HTTPException(401, "Wrong current password")
@@ -285,6 +302,8 @@ def _create_note(conn, user, title: str, text: str, topic_id: str | None = None)
 
 @api.post("/notes")
 def add_note(body: NoteIn, bg: BackgroundTasks, user=Depends(auth.consented_user)):
+    if user["username"] == config.DEMO_LINK_USER:            # anyone can open this account: no free text to the language model
+        raise HTTPException(403, "Pasting your own notes is switched off in the demo. Pick a ready-made topic.")
     with db.session() as conn:
         nid = _create_note(conn, user, body.title, body.text)
     bg.add_task(run_generation, nid)

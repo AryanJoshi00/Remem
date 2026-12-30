@@ -52,15 +52,15 @@ def _answer(conn, models, user_id: int, concept_id: int, arm: str, question_id: 
     return new_state, ability
 
 
-def seed(conn, password: str | None = None, reset: bool = False, now_ms: int | None = None) -> dict:
+def seed(conn, password: str | None = None, reset: bool = False, now_ms: int | None = None, username: str = DEMO_USER) -> dict:
     """Create the demo account and its data in `conn`. Returns {"username", "password" (None if it already existed), "concepts"}."""
     now = now_ms if now_ms is not None else int(time.time() * 1000)
-    row = conn.execute("SELECT user_id FROM users WHERE username=?", (DEMO_USER,)).fetchone()
+    row = conn.execute("SELECT user_id FROM users WHERE username=?", (username,)).fetchone()
     shown_pw = None
     if row is None:
         from backend.admin_create_user import gen_password
         shown_pw = password or gen_password()
-        uid = auth.create_user(conn, DEMO_USER, shown_pw, "demo")
+        uid = auth.create_user(conn, username, shown_pw, "demo")
     else:
         uid = row["user_id"]
         if password:
@@ -70,7 +70,7 @@ def seed(conn, password: str | None = None, reset: bool = False, now_ms: int | N
     if reset:
         _clear(conn, uid)
     if conn.execute("SELECT COUNT(*) FROM concepts WHERE user_id=?", (uid,)).fetchone()[0]:
-        return {"username": DEMO_USER, "password": shown_pw, "concepts": 0, "note": "demo data already present (use --reset to rebuild)"}
+        return {"username": username, "password": shown_pw, "concepts": 0, "note": "demo data already present (use --reset to rebuild)"}
     conn.execute("UPDATE users SET consent_at=?, consent_version=? WHERE user_id=?", (now, config.CONSENT_VERSION, uid))
     conn.execute("INSERT OR IGNORE INTO profiles(user_id,full_name,contact,age,known_topics,created_at) VALUES (?,?,?,?,?,?)",
                  (uid, "Demo", "demo@example.com", 21, "[]", now))              # the offline demo skips the sign-up form
@@ -101,7 +101,22 @@ def seed(conn, password: str | None = None, reset: bool = False, now_ms: int | N
                 ts += gap
             k += 1
     conn.execute("UPDATE users SET ability=?, n_answers=(SELECT COUNT(*) FROM responses WHERE user_id=?) WHERE user_id=?", (ability, uid, uid))
-    return {"username": DEMO_USER, "password": shown_pw, "concepts": n_concepts}
+    return {"username": username, "password": shown_pw, "concepts": n_concepts}
+
+
+def fresh_visitor(conn, username: str, now_ms: int):
+    """Put the demo-link account back to its starting state (creating it the first time) and return its users row.
+    Returns None, touching nothing, unless that name is free or belongs to an active account with role "demo"."""
+    find = "SELECT * FROM users WHERE username=?"
+    u = conn.execute(find, (username,)).fetchone()
+    if u is not None:
+        if u["role"] != "demo" or not u["active"]:
+            return None
+        _clear(conn, u["user_id"])
+        for table in ("profiles", "repeat_answers", "push_subs", "reminders"):
+            conn.execute(f"DELETE FROM {table} WHERE user_id=?", (u["user_id"],))
+    seed(conn, now_ms=now_ms, username=username)                   # a new account gets a random password that nobody is told
+    return conn.execute(find, (username,)).fetchone()
 
 
 def main() -> None:

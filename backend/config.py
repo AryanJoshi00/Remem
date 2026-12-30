@@ -48,6 +48,12 @@ CONSENT_VERSION = "v2"
 PILOT_OVER = os.getenv("REMEM_PILOT_OVER", "1") == "1"
 # Accounts whose password is public (the README's live-demo login): nobody may change it, or one visitor could lock out the rest.
 SHARED_ACCOUNTS = {u.strip() for u in os.getenv("REMEM_SHARED_ACCOUNTS", "tester").split(",") if u.strip()}
+# The demo address (/#/demo) signs a visitor in with nothing to type, always to this one account. It must have role "demo"
+# (created on first use), and it is rebuilt from scratch at every visit. REMEM_DEMO_LINK=0 switches the address off.
+DEMO_LINK = os.getenv("REMEM_DEMO_LINK", "1") == "1"
+DEMO_LINK_USER = os.getenv("REMEM_DEMO_LINK_USER", "visitor").strip()
+DEMO_LINK_MAX_PER_IP = 10          # visits from one address, and from everyone together, in any 10 minutes
+DEMO_LINK_MAX_TOTAL = 60
 THANKS_FILE = Path(os.getenv("REMEM_THANKS_FILE", ROOT / "data" / "pilot" / "thanks.txt"))   # names on the thank-you page, one per line; never committed
 
 # Review reminders (web push). Off until both keys are set; make them once with `python -m backend.push keys`.
